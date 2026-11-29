@@ -27,6 +27,13 @@ dialog{max-width:min(430px,calc(100% - 32px));background:var(--panel);color:var(
 .exercise-summary:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:4px}
 .exercise-name{font-weight:700}.exercise-summary small,.exercise-summary [data-exercise-status]{display:inline-block;margin-left:8px}
 .exercise-sets{padding:4px 0 8px}
+.exercise-history{margin:4px 0 10px}
+.exercise-history summary{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--line);border-radius:8px;color:var(--lime);background:#222e25;cursor:pointer;font-size:1.2rem}
+.exercise-history summary::-webkit-details-marker{display:none}
+.exercise-history summary:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.exercise-history[open] summary{border-color:var(--lime)}
+.exercise-history-content{background:#111a14;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:6px;color:var(--muted)}
+.exercise-history-content ul{margin:4px 0 0;padding-left:20px;font-variant-numeric:tabular-nums}
 .workout-fields .field{grid-template-columns:minmax(0,1fr)}
 .workout-date-control{position:relative;min-width:0}
 .workout-date-control input,.workout-fields select[data-key="type"],.workout-date-value{block-size:44px;line-height:1.25}
@@ -253,6 +260,26 @@ function setRow(item, index, set, setIndex) {
     '<button type="button" data-action="remove-set" aria-label="'+(set.slot < item.plannedSets ? 'Clear' : 'Remove')+
     ' set '+(setIndex+1)+'">×</button></div></div>';
 }
+function previousRoutineWorkout() {
+  if (!draft.routineId || !draft.date) return null;
+  return workouts().filter(row => row.routineId === draft.routineId && row.id !== draft.id && row.date < draft.date)
+    .sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))[0] ?? null;
+}
+function exerciseHistory(previous, index) {
+  if (!previous) return '';
+  const nameKey = item => item.name.trim().toLowerCase();
+  const name = nameKey(draft.exercises[index]);
+  const occurrence = draft.exercises.slice(0,index).filter(item => nameKey(item) === name).length;
+  const priorExercise = previous.exercises.filter(item => nameKey(item) === name)[occurrence];
+  const sets = priorExercise?.sets.map((set, position) => ({ ...set, slot:set.slot ?? position }))
+    .filter(set => Number.isInteger(set.reps) && set.reps > 0).sort((a,b) => a.slot - b.slot);
+  if (!sets?.length) return '';
+  return '<details class="exercise-history"><summary aria-label="Previous sets for '+escape(priorExercise.name)+'" title="Previous workout">'+
+    '<span aria-hidden="true">ⓘ</span></summary>'+
+    '<div class="exercise-history-content"><p>Last workout · '+escape(workoutDateLabel(previous.date))+'</p><ul>'+
+    sets.map(set => '<li>Set '+(set.slot + 1)+' · '+set.reps+(set.reps === 1 ? ' rep' : ' reps')+
+      (set.weight == null ? '' : ' · '+escape(weightInPounds(set))+' lb')+'</li>').join('')+'</ul></div></details>';
+}
 function editor() {
   const routine = draft.kind === 'routine';
   const strength = draft.type === 'strength';
@@ -277,13 +304,14 @@ function editor() {
       select('Distance unit','distanceUnit',draft.distanceUnit,[['mi','mi'],['km','km']]);
     fields += '</div>';
     if (strength && !draft.revision && !choices.length) fields += '<p class="empty">Create a routine before logging weight training.</p><button type="button" data-action="new-routine">New routine</button>';
+    const previous = previousRoutineWorkout();
     if (draft.exercises.length) fields += '<h2>Exercise checklist</h2>'+draft.exercises.map((item,index) => {
       const done = exerciseComplete(item);
       return '<details class="exercise" data-exercise="'+index+'">'+
         '<summary class="exercise-summary"><span class="exercise-name">'+(index+1)+'. '+escape(item.name)+'</span>'+
         '<small>'+item.min+'–'+item.max+' reps</small>'+
         '<span data-exercise-status role="img" aria-label="'+(done?'Complete':'Incomplete')+'">'+exerciseStatus(done)+'</span></summary>'+
-        '<div class="exercise-sets">'+(item.plannedSets ? '' :
+        '<div class="exercise-sets"><div data-exercise-history>'+exerciseHistory(previous,index)+'</div>'+(item.plannedSets ? '' :
           '<label class="check"><input type="checkbox" data-key="done" '+(done?'checked':'')+'>Mark complete</label>')+
         item.sets.map((set,setIndex) => setRow(item,index,set,setIndex)).join('')+
         '<button type="button" data-action="add-set" '+(item.sets.length>=maxSets?'disabled':'')+'>Add set</button></div></details>';
@@ -309,7 +337,11 @@ function render(preserveSections = true) {
   view.innerHTML = screen === 'calendar' ? calendar() : screen === 'routines' ? routineList() : editor();
   for (const section of sections) {
     const replacement = view.querySelector('details[data-exercise="'+section.dataset.exercise+'"]');
-    if (replacement) replacement.open = section.open;
+    if (!replacement) continue;
+    replacement.open = section.open;
+    const previousHistory = section.querySelector('.exercise-history');
+    const replacementHistory = replacement.querySelector('.exercise-history');
+    if (previousHistory && replacementHistory) replacementHistory.open = previousHistory.open;
   }
 }
 function go(next) {
@@ -356,6 +388,14 @@ document.addEventListener('invalid', event => {
 document.addEventListener('change', event => {
   const element = event.target;
   if (screen !== 'editor') return;
+  if (element.dataset.key === 'date') {
+    capture(element);
+    const previous = previousRoutineWorkout();
+    view.querySelectorAll('[data-exercise-history]').forEach((container,index) => {
+      container.innerHTML = exerciseHistory(previous,index);
+    });
+    return;
+  }
   if (element.dataset.key === 'done') {
     capture(element);
     const {item} = locate(element);
