@@ -53,6 +53,19 @@ dialog{max-width:min(430px,calc(100% - 32px));background:var(--panel);color:var(
 .workout-exercise tbody th{font-weight:500;color:var(--muted)}
 .workout-exercise td:last-child{color:var(--lime)}
 .workout-exercise p{margin:0;padding:0 10px 5px;color:var(--muted);font-size:.875rem}
+.weekly-goals{margin-bottom:16px}
+.weekly-goals .panel-title{margin-bottom:12px}
+.weekly-goals .panel-title small{display:block}
+.weekly-progress{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.weekly-metric{min-width:0}
+.weekly-metric-label{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 8px}
+.weekly-metric-label span{font-variant-numeric:tabular-nums}
+.weekly-metric progress{appearance:none;display:block;width:100%;height:6px;margin-top:6px;border:0;border-radius:8px;overflow:hidden;background:var(--line);color:var(--lime)}
+.weekly-metric progress::-webkit-progress-bar{background:var(--line)}
+.weekly-metric progress::-webkit-progress-value{background:var(--lime)}
+.weekly-metric progress::-moz-progress-bar{background:var(--lime)}
+.weekly-metric .goal-reached{color:var(--lime);font-weight:650}
+@media(max-width:460px){.weekly-progress{grid-template-columns:1fr;gap:10px}}
 </style>
 </head>
 <body>
@@ -87,6 +100,9 @@ function prepareSets(item) {
 }
 const savedDraft = () => records.find(row => row.id === draft.id);
 const emptySet = set => set.reps === null && set.weight === null;
+const goalTypes = [['cardio','Cardio'], ['strength','Strength training']];
+const goalLimit = 999;
+let weeklyGoals = {};
 let refreshVersion = 0;
 let records = [], screen = 'calendar', selected = today(), month = dateFromKey(selected), draft, busy = true, ready = false;
 const routines = () => records.filter(row => row.kind === 'routine').sort((a,b) => a.name.localeCompare(b.name));
@@ -150,8 +166,10 @@ async function refresh(initial = false) {
   const version = ++refreshVersion;
   try {
     const latest = await api();
+    const { data, error } = await client.auth.getUser();
     if (version !== refreshVersion) return;
     records = latest;
+    if (!error) weeklyGoals = data.user?.user_metadata?.repLogWeeklyGoals ?? {};
     ready = true;
     document.querySelector('[data-action=signout]').hidden = false;
     if (initial || screen === 'calendar' || screen === 'routines') render();
@@ -162,6 +180,7 @@ async function refresh(initial = false) {
       ready = false;
       document.querySelector('[data-action=signout]').hidden = true;
       records = [];
+      weeklyGoals = {};
       draft = null;
       screen = 'calendar';
       message();
@@ -202,6 +221,42 @@ function workoutExercise(item) {
     (rows ? '<table aria-label="'+name+' sets"><thead><tr><th scope="col">Set</th><th scope="col">Reps</th>'+
       '<th scope="col">Weight (lb)</th></tr></thead><tbody>'+rows+'</tbody></table>' : '<p>No sets logged</p>')+'</li>';
 }
+function weeklyProgress(now = new Date()) {
+  const start = dateFromKey(dateKey(now));
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const label = new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'}).formatRange(start,end);
+  const startKey = dateKey(start), todayKey = dateKey(now);
+  const counts = { cardio:0, strength:0 };
+  for (const row of workouts()) {
+    if (row.date < startKey || row.date > todayKey) continue;
+    if (row.type === 'cardio' && row.minutes > 0) counts.cardio++;
+    if (row.type === 'strength' && row.exercises.length && row.exercises.every(exerciseComplete)) counts.strength++;
+  }
+  const metrics = goalTypes.map(([type,name]) => {
+    const count = counts[type];
+    const goal = weeklyGoals[type];
+    const hasGoal = Number.isInteger(goal) && goal > 0 && goal <= goalLimit;
+    const reached = hasGoal && count >= goal;
+    return '<div class="weekly-metric"><div class="weekly-metric-label"><h3>'+name+'</h3>'+
+      '<span'+(reached?' class="goal-reached"':'')+'>'+count+(hasGoal?' / '+goal:' completed')+'</span></div>'+
+      (hasGoal ? '<progress max="'+goal+'" value="'+Math.min(count,goal)+'" aria-label="'+name+' weekly goal"></progress>' : '')+
+      (reached ? '<small class="goal-reached">✓ Goal reached</small>' : '')+'</div>';
+  }).join('');
+  return '<section class="panel weekly-goals" aria-labelledby="weekly-title"><div class="panel-title">'+
+    '<div><h2 id="weekly-title">This week</h2><small>'+escape(label)+'</small></div>'+
+    '<button data-action="weekly-goals">Weekly goals</button></div><div class="weekly-progress">'+metrics+'</div></section>';
+}
+function goalEditor() {
+  return heading('Training log','Weekly goals')+'<form class="panel editor" id="weekly-goal-editor">'+
+    '<p class="muted">Set your targets for Monday through Sunday. Leave a target blank to skip it.</p>'+
+    '<div class="form-grid inline">'+goalTypes.map(([type,name]) =>
+      '<label class="field">'+name+' workouts<input name="'+type+'" type="number" min="1" max="'+goalLimit+
+      '" inputmode="numeric" value="'+escape(weeklyGoals[type])+'"></label>').join('')+'</div>'+
+    '<div class="actions"><button class="primary" type="submit">Save goals</button>'+
+    '<button type="button" data-nav="calendar">Cancel</button></div></form>';
+}
 function calendar() {
   const year = month.getFullYear(), monthIndex = month.getMonth();
   const days = new Date(year, monthIndex + 1, 0).getDate();
@@ -232,7 +287,7 @@ function calendar() {
       '</div><h3>'+escape(row.name)+'</h3></div><button data-action="edit-workout" data-id="'+row.id+'">Edit</button></div><p class="muted">'+details+
       '</p>'+(movements ? '<ul class="workout-exercises" role="list">'+movements+'</ul>' : '')+'</article>';
   }).join('');
-  return heading('Training log','Workout calendar','new-workout','Log workout')+
+  return heading('Training log','Workout calendar','new-workout','Log workout')+weeklyProgress()+
     '<div class="grid"><section class="panel"><div class="panel-title"><h2>'+format(month,{month:'long',year:'numeric'})+
     '</h2><div class="month-control"><button class="icon" data-action="prev" aria-label="Previous month">‹</button><button data-action="today">Today</button><button class="icon" data-action="next" aria-label="Next month">›</button></div></div>'+
     '<div class="calendar">'+labels+cells+'</div><div class="legend">'+Object.values(workoutTypes).map(type =>
@@ -355,7 +410,7 @@ function render(preserveSections = true) {
         (screen === 'editor' && draft.kind === 'workout' && button.dataset.nav === 'calendar')) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   });
-  view.innerHTML = screen === 'calendar' ? calendar() : screen === 'routines' ? routineList() : editor();
+  view.innerHTML = screen === 'calendar' ? calendar() : screen === 'routines' ? routineList() : screen === 'goals' ? goalEditor() : editor();
   for (const section of sections) {
     const replacement = view.querySelector('details[data-exercise="'+section.dataset.exercise+'"]');
     if (!replacement) continue;
@@ -369,7 +424,7 @@ function go(next) {
   screen = next;
   message();
   render(false);
-  if (next !== 'editor') void refresh();
+  if (next === 'calendar' || next === 'routines') void refresh();
 }
 function edit(record) {
   draft = copy(record);
@@ -453,6 +508,10 @@ document.addEventListener('click', event => {
     return;
   }
   if (nav) go(nav);
+  if (action === 'weekly-goals') {
+    go('goals');
+    view.querySelector('#weekly-goal-editor input').focus();
+  }
   if (date) { selected = date; render(); view.querySelector('[data-date="'+date+'"]').focus(); }
   if (action === 'today') { selected = today(); month = dateFromKey(selected); render(); }
   if (action === 'prev' || action === 'next') {
@@ -528,6 +587,31 @@ document.addEventListener('submit', async event => {
     } finally {
       busy = false;
       button.disabled = false;
+    }
+    return;
+  }
+  if (event.target.id === 'weekly-goal-editor') {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.target;
+    const goals = Object.fromEntries(goalTypes.map(([type]) => [type, form.elements.namedItem(type).valueAsNumber || null]));
+    busy = true;
+    refreshVersion++;
+    const controls = [...form.elements];
+    controls.forEach(control => control.disabled = true);
+    message('Saving goals…');
+    try {
+      const { error } = await client.auth.updateUser({ data:{ repLogWeeklyGoals:goals } });
+      if (error) throw new Error('Could not save your weekly goals. Try again.');
+      weeklyGoals = goals;
+      go('calendar');
+      view.querySelector('[data-action="weekly-goals"]').focus();
+      message('Weekly goals saved.');
+    } catch (error) {
+      message(error.message, true);
+    } finally {
+      busy = false;
+      controls.forEach(control => control.disabled = false);
     }
     return;
   }
@@ -627,7 +711,7 @@ async function saveEntry(submission, setButton) {
   } catch (error) { message(error.message,true); }
   finally { busy = false; controls.forEach(element => element.disabled = false); }
 }
-window.addEventListener('focus', () => { if (ready && !busy && screen !== 'editor') void refresh(); });
+window.addEventListener('focus', () => { if (ready && !busy && (screen === 'calendar' || screen === 'routines')) void refresh(); });
 void refresh(true);
 </script>
 </body>
