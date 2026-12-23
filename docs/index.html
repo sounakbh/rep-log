@@ -642,15 +642,22 @@ document.addEventListener('submit', async event => {
 });
 async function saveSet(button) {
   const {item,setIndex} = locate(button);
-  const row = button.closest('[data-set]');
-  const repsInput = row.querySelector('[data-key="reps"]');
-  if (repsInput.value === '') {
-    message('Enter reps before saving this set.', true);
-    repsInput.focus();
-    return;
-  }
-  for (const field of row.querySelectorAll('input')) {
-    if (!field.reportValidity()) return;
+  const rows = button.closest('details').querySelectorAll('[data-set]');
+  const setsToSave = [];
+  for (let index = 0; index <= setIndex; index++) {
+    const set = item.sets[index];
+    const row = rows[index];
+    const repsInput = row.querySelector('[data-key="reps"]');
+    for (const field of row.querySelectorAll('input')) {
+      if (!field.reportValidity()) return;
+    }
+    if (index < setIndex && emptySet(set)) continue;
+    if (repsInput.value === '') {
+      message('Enter reps for set '+(index+1)+' before saving.', true);
+      repsInput.focus();
+      return;
+    }
+    setsToSave.push({ ...set });
   }
   const previous = savedDraft();
   if (draft.revision && previous?.revision !== draft.revision) {
@@ -670,12 +677,12 @@ async function saveSet(button) {
   if (!previous) submission.exercises.forEach(exercise => { exercise.sets = []; });
   const exerciseIndex = draft.exercises.indexOf(item);
   const exercise = submission.exercises[exerciseIndex];
-  const set = item.sets[setIndex];
-  exercise.sets = exercise.sets
-    .map((saved,index) => ({ ...saved, slot:saved.slot ?? index }))
-    .filter(saved => saved.slot !== set.slot);
-  exercise.sets.push({ ...set });
-  exercise.sets.sort((a,b) => a.slot - b.slot);
+  const savedSets = new Map(exercise.sets.map((set,index) => {
+    const slot = set.slot ?? index;
+    return [slot, { ...set, slot }];
+  }));
+  for (const set of setsToSave) savedSets.set(set.slot, set);
+  exercise.sets = [...savedSets.values()].sort((a,b) => a.slot - b.slot);
   exercise.done = exercise.plannedSets ? exerciseComplete(exercise) : item.done;
   await saveEntry(submission, button);
 }
@@ -703,7 +710,7 @@ async function saveEntry(submission, setButton) {
         ? replacement.querySelector('[data-set="'+setIndex+'"] [data-action="save-set"]')
         : replacement.querySelector('summary');
       focusTarget.focus();
-      message('Set '+(setIndex+1)+' saved.');
+      message('Workout sets saved.');
     } else {
       go(saved.kind === 'routine' ? 'routines' : 'calendar');
       message(saved.kind === 'routine' ? 'Routine saved.' : 'Workout saved.');
